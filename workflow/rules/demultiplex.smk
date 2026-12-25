@@ -88,9 +88,11 @@ rule validate_samples:
         ib_isolation_table="results/{project}/validation/{project}.IB_replicates.tsv",
         duplicate_identity_table="results/{project}/validation/{project}.duplicate_sample_identity.tsv",
         sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv",
-        missing_blanks_table="results/{project}/validation/{project}.missing_blanks.tsv"
+        missing_blanks_table="results/{project}/validation/{project}.missing_blanks.tsv",
+        tag_conflicts_table="results/{project}/validation/{project}.tag_conflicts.tsv"
     run:
         import re
+        from itertools import combinations
 
         def detect_blank_type(sample_name):
             if sample_name.startswith("LB_"):
@@ -365,28 +367,60 @@ rule validate_samples:
         sample_name_errors = sample_name_errors.sort_values(["library_config", "sample"])
         sample_name_errors.to_csv(output.sample_name_errors_table, sep="\t", index=False)
 
+        # tags that cannot be told apart within one library and primer pair. The tag is read
+        # next to the primer and every tag length is demultiplexed separately, so if a longer
+        # tag ends with a shorter one, its reads are assigned to both samples
+        def split_tag(tag):
+            # "aaa" = the same tag on both primers, "aaa:ccc" = forward:reverse
+            forward, _, reverse = str(tag).strip().upper().partition(":")
+            return forward, reverse or forward
+
+        def tag_ends_with(tag, other):
+            return all(t.endswith(o) for t, o in zip(split_tag(tag), split_tag(other)))
+
+        tags = combined[["library_config", "sample", "sample_tag"]].assign(
+            marker=combined["forward_primer"].str.strip().str.upper()
+            + "/" + combined["reverse_primer"].str.strip().str.upper()
+        )
+        tag_conflicts = []
+        for (lib, marker), group in tags.groupby(["library_config", "marker"]):
+            for (s1, t1), (s2, t2) in combinations(zip(group["sample"], group["sample_tag"]), 2):
+                if split_tag(t1) == split_tag(t2):
+                    tag_conflicts.append([lib, marker, "duplicate_tag", s1, t1, s2, t2])
+                elif tag_ends_with(t1, t2):
+                    tag_conflicts.append([lib, marker, "tag_ends_with_other_tag", s1, t1, s2, t2])
+                elif tag_ends_with(t2, t1):
+                    tag_conflicts.append([lib, marker, "tag_ends_with_other_tag", s2, t2, s1, t1])
+        pd.DataFrame(tag_conflicts, columns=[
+            "library_config", "marker", "conflict", "sample", "sample_tag", "other_sample", "other_tag"
+        ]).to_csv(output.tag_conflicts_table, sep="\t", index=False)
+
 rule validate_samples_gate:
     input:
         duplicate_identity_table="results/{project}/validation/{project}.duplicate_sample_identity.tsv",
         sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv",
-        missing_blanks_table="results/{project}/validation/{project}.missing_blanks.tsv"
+        missing_blanks_table="results/{project}/validation/{project}.missing_blanks.tsv",
+        tag_conflicts_table="results/{project}/validation/{project}.tag_conflicts.tsv"
     output:
         "results/{project}/validation/{project}.validation_passed.txt"
     run:
         duplicate_count = len(pd.read_csv(input.duplicate_identity_table, sep="\t"))
         name_error_count = len(pd.read_csv(input.sample_name_errors_table, sep="\t"))
+        tag_conflict_count = len(pd.read_csv(input.tag_conflicts_table, sep="\t"))
         missing = pd.read_csv(input.missing_blanks_table, sep="\t", dtype=str)
         with open(output[0], "w") as f:
-            if duplicate_count > 0 or name_error_count > 0:
+            if duplicate_count > 0 or name_error_count > 0 or tag_conflict_count > 0:
                 f.write(
                     "FAIL\t"
                     f"duplicate_sample_identities={duplicate_count}\t"
                     f"sample_name_errors={name_error_count}\t"
+                    f"tag_conflicts={tag_conflict_count}\t"
                     f"duplicate_file={input.duplicate_identity_table}\t"
-                    f"errors_file={input.sample_name_errors_table}\n"
+                    f"errors_file={input.sample_name_errors_table}\t"
+                    f"tag_conflicts_file={input.tag_conflicts_table}\n"
                 )
             else:
-                f.write("PASS\tduplicate_sample_identities=0\tsample_name_errors=0\n")
+                f.write("PASS\tduplicate_sample_identities=0\tsample_name_errors=0\ttag_conflicts=0\n")
             # missing blanks do not stop the run (a blank type may be left out by design)
             for _, row in missing.iterrows():
                 f.write(f"WARNING\tno_{row['blank_type']}_in_this_project_for={row['key']}\t"
@@ -397,7 +431,9 @@ rule split_barcodes:
     input:
         barcodes=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["barcode_file"],
         validation="results/{project}/validation/{library}.barcode_validation.txt",
-        sample_validation="results/{project}/validation/{project}.validation_asserted.txt"
+        # ancient: re-running the validation alone does not repeat this step; a changed
+        # barcode file does, as it is an input above
+        sample_validation=ancient("results/{project}/validation/{project}.validation_asserted.txt")
     output:
         "results/{project}/sequences/barcodes-{library}_{length}bp_only.txt"
     params:

@@ -160,7 +160,8 @@ snakemake --executor slurm \
 2. Analyzes barcode length distribution
 3. Splits barcode files by length (e.g., 8bp, 9bp)
 4. Creates OBITools-compatible barcode files for each length
-5. Writes validation reports and stores PASS/FAIL status for sample naming and duplicate identity checks
+5. Checks that the tags of one library and primer pair can be told apart: validation fails if a tag is used twice, or if a longer tag ends with a shorter one (e.g. `ACGAGTCGG` and `CGAGTCGG`), because its reads would be assigned to both samples
+6. Writes validation reports and stores PASS/FAIL status for the sample naming, duplicate identity and tag checks
 
 **Output:**
 - `results/{project}/sequences/barcodes-{library}_{length}bp_only.txt`
@@ -172,6 +173,7 @@ snakemake --executor slurm \
 - `results/{project}/validation/{project}.IB_replicates.tsv`
 - `results/{project}/validation/{project}.duplicate_sample_identity.tsv`
 - `results/{project}/validation/{project}.sample_name_errors.tsv`
+- `results/{project}/validation/{project}.tag_conflicts.tsv` (duplicate or overlapping tags; any row stops the run)
 - `results/{project}/validation/{project}.missing_blanks.tsv` (samples without LB, PB, IB or SB; IB and SB are checked per marker = primer pair, as in the lab database, but only in the libraries of this project)
 - `results/{project}/validation/{project}.validation_passed.txt` (missing blanks are listed as warnings and do not stop the run)
 - `results/{project}/validation/{project}.validation_asserted.txt` (created only if validation passes; without it the run stops before read pairing)
@@ -464,6 +466,7 @@ results/
     │   ├── {project}.IB_replicates.tsv
     │   ├── {project}.duplicate_sample_identity.tsv
     │   ├── {project}.sample_name_errors.tsv
+    │   ├── {project}.tag_conflicts.tsv
     │   ├── {project}.missing_blanks.tsv
     │   ├── {project}.validation_passed.txt
     │   └── {project}.validation_asserted.txt

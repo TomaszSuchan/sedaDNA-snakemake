@@ -32,6 +32,7 @@ rule all:
                 "results/{project}/validation/{project}.IB_replicates.tsv",
                 "results/{project}/validation/{project}.duplicate_sample_identity.tsv",
                 "results/{project}/validation/{project}.sample_name_errors.tsv",
+                "results/{project}/validation/{project}.tag_conflicts.tsv",
                 "results/{project}/validation/{project}.validation_passed.txt",
                 "results/{project}/validation/{project}.validation_asserted.txt"
             ],
@@ -93,14 +94,20 @@ include: "workflow/rules/analyze.smk"
 rule assert_validation:
     input:
         status="results/{project}/validation/{project}.validation_passed.txt",
-        errors="results/{project}/validation/{project}.sample_name_errors.tsv"
+        errors="results/{project}/validation/{project}.sample_name_errors.tsv",
+        tag_conflicts="results/{project}/validation/{project}.tag_conflicts.tsv"
     output:
         "results/{project}/validation/{project}.validation_asserted.txt"
     run:
         status_line = open(input.status).readline().strip()
         if status_line.startswith("FAIL"):
             errors = pd.read_csv(input.errors, sep="\t", dtype=str)
-            shown = "\n".join(f"  {r['sample']}: {r['sample_name_error']}" for _, r in errors.head(10).iterrows())
+            conflicts = pd.read_csv(input.tag_conflicts, sep="\t", dtype=str)
+            shown = "\n".join(
+                [f"  {r['sample']}: {r['sample_name_error']}" for _, r in errors.head(10).iterrows()]
+                + [f"  {r['library_config']}: {r['conflict']}: {r['sample']} ({r['sample_tag']}), "
+                   f"{r['other_sample']} ({r['other_tag']})" for _, r in conflicts.head(10).iterrows()]
+            )
             raise ValueError(f"Sample validation failed. {status_line}\n{shown}")
         with open(output[0], "w") as out:
             out.write("Validation asserted.\n")
@@ -122,6 +129,7 @@ rule validate:
                 "results/{project}/validation/{project}.IB_replicates.tsv",
                 "results/{project}/validation/{project}.duplicate_sample_identity.tsv",
                 "results/{project}/validation/{project}.sample_name_errors.tsv",
+                "results/{project}/validation/{project}.tag_conflicts.tsv",
                 "results/{project}/validation/{project}.validation_passed.txt",
                 "results/{project}/validation/{project}.validation_asserted.txt"
             ],
