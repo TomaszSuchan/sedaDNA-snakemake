@@ -13,7 +13,7 @@
 #   3. per isolation x library unit: sequences found in a matching blank are
 #      set to 0 in that unit
 #        LB, PB -> same library;  IB -> same isolation batch;
-#        SB     -> same core + sampling batch (e.g. CSG-8_D1)
+#        SB     -> same sampling session (e.g. s31)
 #   4. pooling: all isolations and libraries of one depth (bio_sample =
 #      core_depth) become one sample whose replicates are all their PCR
 #      replicates
@@ -102,14 +102,17 @@ cat("------------------------------------------------------------\n")
 #   LB_<library>_<rep>                              library blank
 #   PB_<library>_<rep>                              PCR blank
 #   IB_<isolation>_<library>_<rep>                  isolation blank
-#   <core>_SB_<Dn>_<isolation>_<library>_<rep>      sampling blank
-#   <core>_<depth>_<Dn>_<isolation>_<library>_<rep> sample
+#   SB_<session>_<isolation>_<library>_<rep>        sampling blank
+#   <core>_<depth>_<session>_<isolation>_<library>_<rep>  sample
+# <session> (s1, s2, ...) is unique in the lab database, and one session can cover
+# several drives of a core, so SB is matched by the session alone.
+# <isolation> is the isolation session: YYMMDD or i1, i2, ...
 # ------------------------------------------------------------------------------
 parse_pcr_ids <- function(id) {
   m_lp <- str_match(id, "^(LB|PB)_([^_]+)_(\\d+)$")
   m_ib <- str_match(id, "^IB_([^_]+)_([^_]+)_(\\d+)$")
-  m_sb <- str_match(id, "^([^_]+)_SB_([^_]+)_([^_]+)_([^_]+)_(\\d+)$")
-  m_s  <- str_match(id, "^([^_]+)_([^_]+)_([^_]+)_([^_]+)_([^_]+)_(\\d+)$")
+  m_sb <- str_match(id, "^SB_(s\\d+)_([^_]+)_([^_]+)_(\\d+)$")
+  m_s  <- str_match(id, "^([^_]+)_(?!SB_)([^_]+)_(s\\d+)_([^_]+)_([^_]+)_(\\d+)$")
   type <- case_when(!is.na(m_lp[, 1]) ~ m_lp[, 2],
                     !is.na(m_ib[, 1]) ~ "IB",
                     !is.na(m_sb[, 1]) ~ "SB",
@@ -123,21 +126,20 @@ parse_pcr_ids <- function(id) {
   tibble(
     pcr_id          = id,
     blank_type      = type,
-    core            = pick(na, na, m_sb[, 2], m_s[, 2]),
+    core            = pick(na, na, na, m_s[, 2]),
     depth           = pick(na, na, na, m_s[, 3]),
-    sampling_batch  = pick(na, na, paste(m_sb[, 2], m_sb[, 3], sep = "_"),
-                           paste(m_s[, 2], m_s[, 4], sep = "_")),
-    isolation_batch = pick(na, m_ib[, 2], m_sb[, 4], m_s[, 5]),
-    library         = pick(m_lp[, 3], m_ib[, 3], m_sb[, 5], m_s[, 6]),
-    replicate       = as.integer(pick(m_lp[, 4], m_ib[, 4], m_sb[, 6], m_s[, 7]))
+    sampling_batch  = pick(na, na, m_sb[, 2], m_s[, 4]),
+    isolation_batch = pick(na, m_ib[, 2], m_sb[, 3], m_s[, 5]),
+    library         = pick(m_lp[, 3], m_ib[, 3], m_sb[, 4], m_s[, 6]),
+    replicate       = as.integer(pick(m_lp[, 4], m_ib[, 4], m_sb[, 5], m_s[, 7]))
   ) %>%
     mutate(
       sample_id  = str_replace(pcr_id, "_\\d+$", ""),
       # the sediment sample: one depth of one core (core_depth), samples only
       bio_sample = if_else(blank_type == "SAMPLE", paste(core, depth, sep = "_"), NA_character_),
-      # the sample as named in the lab database (core_depth_Dn)
+      # the sample as named in the lab database (core_depth_session)
       lab_sample_id = if_else(blank_type == "SAMPLE",
-                              paste(core, depth, str_replace(sampling_batch, "^[^_]+_", ""), sep = "_"),
+                              paste(core, depth, sampling_batch, sep = "_"),
                               NA_character_)
     )
 }
@@ -171,6 +173,31 @@ obs <- motu %>%
 rm(motu); invisible(gc())
 cat("MOTU table:", n_distinct(obs$pcr_id), "PCRs,", length(seq_cols), "sequences,",
     nrow(obs), "observations.\n")
+
+# Libraries are dereplicated separately and only concatenated before
+# classification, so one sequence has a different id in every library. Give
+# identical sequences one id; otherwise IB / SB blanks cannot act on samples of
+# another library, and replicates of a depth are not summed over libraries.
+seq_ids <- read_csv(db_files[[1]], show_col_types = FALSE, progress = FALSE)
+if (!all(c("id", "sequence") %in% names(seq_ids))) {
+  stop("Columns 'id' and 'sequence' are needed in ", db_files[[1]])
+}
+seq_ids <- seq_ids %>%
+  transmute(sequence_id = id, sequence = str_to_lower(sequence)) %>%
+  group_by(sequence) %>% mutate(canonical_id = first(sequence_id)) %>% ungroup()
+no_seq <- setdiff(unique(obs$sequence_id), seq_ids$sequence_id)
+if (length(no_seq) > 0) {
+  stop(length(no_seq), " sequences of the MOTU table are not in ", db_files[[1]],
+       ", e.g. ", paste(head(no_seq, 5), collapse = ", "))
+}
+n_ids <- n_distinct(obs$sequence_id)
+obs <- obs %>%
+  left_join(seq_ids %>% select(sequence_id, canonical_id), by = "sequence_id") %>%
+  group_by(pcr_id, sequence_id = canonical_id) %>%
+  summarise(reads = sum(reads), .groups = "drop")
+cat("Identical sequences merged across libraries:", n_ids, "->",
+    n_distinct(obs$sequence_id), "sequences.\n")
+rm(seq_ids); invisible(gc())
 
 not_in_stats <- setdiff(unique(obs$pcr_id), raw_counts$pcr_id)
 if (length(not_in_stats) > 0) {
@@ -292,10 +319,17 @@ for (bt in names(blank_keys)) {
   cat(sprintf("Blank %s: %d PCRs, %d sample x sequence rows flagged\n",
               bt, sum(pcrs$blank_type == bt), n_fl))
   if (length(orphan) > 0) {
-    # a blank whose key (library / isolation batch / core_Dn) matches no sample
+    # a blank whose key (library / isolation batch / session) matches no sample
     # cannot flag anything: almost always a naming problem
     cat("  WARNING:", bt, "blanks with no matching samples (", key, "):",
         paste(orphan, collapse = ", "), "\n")
+  }
+  uncovered <- setdiff(sample_keys[[key]], bl_keys)
+  if (length(uncovered) > 0) {
+    # samples whose key has no blank of this type are NOT checked for contamination
+    # (per marker: see validation/{project}.missing_blanks.tsv)
+    cat("  WARNING: samples without", bt, "in this project's libraries (", key, "):",
+        paste(sort(uncovered), collapse = ", "), "\n")
   }
 }
 
@@ -413,7 +447,7 @@ pool_reps <- pcrs %>%
   select(bio_sample, sample_id, pcr_id, replicate) %>%
   left_join(rep_weights %>% select(pcr_id, rep_total), by = "pcr_id") %>%
   mutate(rep_total = coalesce(rep_total, 0),
-         # replicate label inside the bio_sample: <Dn>_<isolation>_<library>_<rep>
+         # replicate label inside the bio_sample: <session>_<isolation>_<library>_<rep>
          rep_label = substring(pcr_id, nchar(bio_sample) + 2)) %>%
   group_by(bio_sample) %>%
   mutate(rep_weight = if (sum(rep_total) > 0) rep_total / sum(rep_total) else 0) %>%

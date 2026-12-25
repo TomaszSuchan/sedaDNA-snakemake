@@ -114,17 +114,19 @@ ZSG3,LB_ZSG3MET1_2,TGAGAGCT,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
 ZSG3,PB_ZSG3MET1_1,GGATAGCA,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
 ZSG3,PB_ZSG3MET1_2,ACACACAG,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
 ZSG3,IB_250129_ZSG3MET1_1,TGAGTTCCT,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
-ZSG3,ZSG-3_SB_D1_250129_ZSG3MET1_1,GTGTAGTC,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
-ZSG3,ZSG-3_025_D1_250129_ZSG3MET1_1,AGGAATGAG,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
-ZSG3,ZSG-3_025_D1_250129_ZSG3MET1_2,ACTGACCTT,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
+ZSG3,SB_s1_250129_ZSG3MET1_1,GTGTAGTC,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
+ZSG3,ZSG-3_025_s1_250129_ZSG3MET1_1,AGGAATGAG,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
+ZSG3,ZSG-3_025_s1_250129_ZSG3MET1_2,ACTGACCTT,GGGCAATCCTGAGCCAA,CCATTGAGTCTCTGCACCTATC
 ```
 
 **Sample naming convention:**
 - **Library blanks**: `LB_<library>_<replicate>` (e.g., `LB_ZSG3MET1_1`)
 - **PCR blanks**: `PB_<library>_<replicate>` (e.g., `PB_ZSG3MET1_1`)
 - **Isolation blanks**: `IB_<batch>_<library>_<replicate>` (e.g., `IB_250129_ZSG3MET1_1`)
-- **Sampling blanks**: `<core>_SB_<horizon>_<batch>_<library>_<replicate>` (e.g., `ZSG-3_SB_D1_250129_ZSG3MET1_1`)
-- **Environmental samples**: `<core>_<depth>_<horizon>_<batch>_<library>_<replicate>` (e.g., `ZSG-3_025_D1_250129_ZSG3MET1_1`)
+- **Sampling blanks**: `SB_<session>_<batch>_<library>_<replicate>` (e.g., `SB_s1_250129_ZSG3MET1_1`)
+- **Environmental samples**: `<core>_<depth>_<session>_<batch>_<library>_<replicate>` (e.g., `ZSG-3_025_s1_250129_ZSG3MET1_1`)
+
+These are the names in the `sample` column of the Demultiplexing sheet of the lab database. `<session>` is the sampling session code (`s1`, `s2`, ...), unique in the database; `<batch>` is the isolation session (`250129` = YYMMDD, or `i1`, `i2`, ...). All names in one barcode file must have the same library.
 
 The pipeline automatically identifies blank types based on these naming patterns.
 
@@ -176,8 +178,9 @@ snakemake --executor slurm \
 - `results/{project}/validation/{project}.IB_replicates.tsv`
 - `results/{project}/validation/{project}.duplicate_sample_identity.tsv`
 - `results/{project}/validation/{project}.sample_name_errors.tsv`
-- `results/{project}/validation/{project}.validation_passed.txt`
-- `results/{project}/validation/{project}.validation_asserted.txt` (created in full runs after all downstream rules finish)
+- `results/{project}/validation/{project}.missing_blanks.tsv` (samples without LB, PB, IB or SB; IB and SB are checked per marker = primer pair, as in the lab database, but only in the libraries of this project)
+- `results/{project}/validation/{project}.validation_passed.txt` (missing blanks are listed as warnings and do not stop the run)
+- `results/{project}/validation/{project}.validation_asserted.txt` (created only if validation passes; without it the run stops before read pairing)
 
 ### Stage 2: Read Pairing
 
@@ -303,13 +306,13 @@ PCR names are parsed with one explicit pattern per type (the same formats as `va
 
 | Type | Format | Example | Blank key |
 |------|--------|---------|-----------|
-| Sample | `<core>_<depth>_<Dn>_<isolation>_<library>_<rep>` | `ZSG-3_025_D1_250129_ZSG3MET1_1` | – |
-| SB | `<core>_SB_<Dn>_<isolation>_<library>_<rep>` | `ZSG-3_SB_D1_250129_ZSG3MET1_1` | `sampling_batch` = `<core>_<Dn>` |
+| Sample | `<core>_<depth>_<session>_<isolation>_<library>_<rep>` | `ZSG-3_025_s1_250129_ZSG3MET1_1` | – |
+| SB | `SB_<session>_<isolation>_<library>_<rep>` | `SB_s1_250129_ZSG3MET1_1` | `sampling_batch` = `<session>` |
 | IB | `IB_<isolation>_<library>_<rep>` | `IB_250129_ZSG3MET1_1` | `isolation_batch` |
 | LB | `LB_<library>_<rep>` | `LB_ZSG3MET1_1` | `library` |
 | PB | `PB_<library>_<rep>` | `PB_ZSG3MET1_1` | `library` |
 
-A *sample* is all PCR replicates sharing the name without `_<rep>`. `bio_sample` (`<core>_<depth>`, e.g. `ZSG-3_025`) is the sediment sample, one depth of one core; it can occur in several isolations or libraries, so it is the column to pool or plot by. `lab_sample_id` (`<core>_<depth>_<Dn>`, e.g. `ZSG-3_025_D1`) is the sample as named in the lab database.
+A *sample* is all PCR replicates sharing the name without `_<rep>`. `bio_sample` (`<core>_<depth>`, e.g. `ZSG-3_025`) is the sediment sample, one depth of one core; it can occur in several isolations or libraries, so it is the column to pool or plot by. `lab_sample_id` (`<core>_<depth>_<session>`, e.g. `ZSG-3_025_s1`) is the sample as named in the lab database.
 
 The list of PCR replicates comes from the demultiplexing statistics, so a replicate without any reads still counts (as zeros) in `nrep`, `proprep` and `avgpread`.
 
@@ -347,7 +350,7 @@ After the filters above, a sequence is flagged in a sample when it has reads (�
 | `in_LB` | library blank | library |
 | `in_PB` | PCR blank | library |
 | `in_IB` | isolation blank | isolation batch |
-| `in_SB` | sampling blank | core + sampling batch (`<core>_<Dn>`) |
+| `in_SB` | sampling blank | sampling session (`<session>`), for all cores and drives of the session |
 
 `remove_blank` is TRUE when any flag is set. Blanks are not filtered against themselves. The log warns about blanks whose key matches no sample (usually a naming problem).
 
@@ -366,9 +369,9 @@ For each sample and retained sequence, the replicate reads are stored in a fixed
 
 ### Pooling to the Sediment Sample
 
-Re-isolations and re-amplifications of one depth end up as one sample. All PCR replicates of all isolation × library units of a `bio_sample` become its replicates (labelled `<Dn>_<isolation>_<library>_<rep>`), and the statistics above are recomputed over them.
+Re-isolations and re-amplifications of one depth end up as one sample. All PCR replicates of all isolation × library units of a `bio_sample` become its replicates (labelled `<session>_<isolation>_<library>_<rep>`), and the statistics above are recomputed over them.
 
-Blank removal is done **before** pooling, at the level of each blank: a sequence found in the PCR blank of library A is set to 0 in the replicates of library A only, and keeps its reads from library B. In the same way SB acts only on the samples of its sampling session (`<core>_<Dn>`), IB only on its isolation batch, LB only on its library. `units_removed_by_blank` and `removed_by` show how many units lost the sequence and to which blank types.
+Blank removal is done **before** pooling, at the level of each blank: a sequence found in the PCR blank of library A is set to 0 in the replicates of library A only, and keeps its reads from library B. In the same way SB acts only on the samples of its sampling session (`<core>_<session>`), IB only on its isolation batch, LB only on its library. `units_removed_by_blank` and `removed_by` show how many units lost the sequence and to which blank types.
 
 ### Output Files
 
@@ -440,7 +443,7 @@ Classified sequences
     ↓ [process_motu.R: once per project, MergeAndFilter design]
 ├─ reads_within: counts < 3 in a replicate set to 0
 ├─ min_identity: reached in at least one database
-├─ blanks: remove per isolation × library unit (LB, PB by library; IB by isolation; SB by core + Dn)
+├─ blanks: remove per isolation × library unit (LB, PB by library; IB by isolation; SB by sampling session)
 ├─ pooling of isolations/libraries to bio_sample (core_depth)
 ├─ reads_across: ≥ 10 reads per sequence within the bio_sample
 ├─ reads_replicates: ≥ 3 replicates per sequence within the bio_sample
@@ -467,6 +470,7 @@ results/
     │   ├── {project}.IB_replicates.tsv
     │   ├── {project}.duplicate_sample_identity.tsv
     │   ├── {project}.sample_name_errors.tsv
+    │   ├── {project}.missing_blanks.tsv
     │   ├── {project}.validation_passed.txt
     │   └── {project}.validation_asserted.txt
     ├── sequences/

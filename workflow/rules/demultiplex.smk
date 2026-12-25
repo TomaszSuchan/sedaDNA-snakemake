@@ -87,7 +87,8 @@ rule validate_samples:
         sb_sampling_table="results/{project}/validation/{project}.SB_replicates.tsv",
         ib_isolation_table="results/{project}/validation/{project}.IB_replicates.tsv",
         duplicate_identity_table="results/{project}/validation/{project}.duplicate_sample_identity.tsv",
-        sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv"
+        sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv",
+        missing_blanks_table="results/{project}/validation/{project}.missing_blanks.tsv"
     run:
         import re
 
@@ -98,7 +99,7 @@ rule validate_samples:
                 return "PB"
             if sample_name.startswith("IB_"):
                 return "IB"
-            if "_SB_" in sample_name:
+            if sample_name.startswith("SB_") or "_SB_" in sample_name:
                 return "SB"
             return "SAMPLE"
 
@@ -140,12 +141,11 @@ rule validate_samples:
                     else:
                         errors.append("non_numeric_replicate")
             elif blank_type == "SB":
-                if len(parts) != 6 or parts[1] != "SB":
+                if len(parts) != 5 or parts[0] != "SB":
                     errors.append("expected_format_SB")
                 else:
-                    core, _, depth, isolation_batch, library, rep = parts
-                    sampling_batch = "SB"
-                    sampling_id = f"{core}_SB_{depth}_{isolation_batch}"
+                    _, sampling_batch, isolation_batch, library, rep = parts
+                    sampling_id = f"SB_{sampling_batch}_{isolation_batch}"
                     if rep.isdigit():
                         replicate = int(rep)
                     else:
@@ -159,6 +159,14 @@ rule validate_samples:
                         replicate = int(rep)
                     else:
                         errors.append("non_numeric_replicate")
+
+            # field formats: a wrong field order (e.g. isolation before session) has the
+            # right number of fields, but then no blank matches the sample
+            if not errors:
+                if blank_type in ("SAMPLE", "SB") and not re.fullmatch(r"s\d+", sampling_batch):
+                    errors.append("session_not_like_s1")
+                if blank_type not in ("LB", "PB") and not re.fullmatch(r"\d{6}|i\d+", isolation_batch):
+                    errors.append("isolation_not_YYMMDD_or_i1")
 
             return pd.Series({
                 "blank_type": blank_type,
@@ -188,19 +196,22 @@ rule validate_samples:
         combined = pd.concat([combined, parsed], axis=1)
         combined["replicate"] = combined["replicate"].fillna(combined["sample"].map(extract_replicate))
         combined["sample_no_replicate"] = combined["sample"].map(sample_no_replicate)
+
+        # one barcode file = one library: another library in a name would link the PCR
+        # to the LB / PB of the wrong library
+        for lib, group in combined[combined["sample_name_error"] == ""].groupby("library_config"):
+            counts = group["library_from_sample"].value_counts()
+            if len(counts) > 1:
+                wrong = group.index[group["library_from_sample"] != counts.index[0]]
+                combined.loc[wrong, "sample_name_error"] = f"library_differs_from_{counts.index[0]}_in_same_file"
+
         combined_valid = combined[combined["sample_name_error"] == ""].copy()
 
-        combined_valid["sampling_unit"] = combined_valid.apply(
-            lambda row: (
-                f"{row['core']}_{row['sampling_batch']}"
-                if row["blank_type"] == "SAMPLE"
-                else (
-                    f"{row['core']}_{row['depth']}"
-                    if row["blank_type"] == "SB"
-                    else None
-                )
-            ),
-            axis=1
+        # session codes (s1, s2...) are unique in the lab database, and one session can
+        # cover several drives of a core, so the core is not part of the key
+        combined_valid["sampling_unit"] = combined_valid["sampling_batch"]
+        combined_valid["marker"] = (
+            combined_valid["forward_primer"].str.upper() + "/" + combined_valid["reverse_primer"].str.upper()
         )
 
         all_replicates_table = (
@@ -305,6 +316,22 @@ rule validate_samples:
         ib_per_isolation = ib_per_isolation[["isolation", "n_IB_replicates"]]
         ib_per_isolation.to_csv(output.ib_isolation_table, sep="\t", index=False)
 
+        # samples not covered by a blank of a given type (same keys as process_motu.R).
+        # As in the lab database, IB and SB are needed for every marker (primer pair) used
+        # for the samples, in any library; here only the libraries of this project count.
+        samples_valid = combined_valid[combined_valid["blank_type"] == "SAMPLE"]
+        missing_blanks = []
+        for blank, key in [("LB", "library_from_sample"), ("PB", "library_from_sample"),
+                           ("IB", "isolation_batch"), ("SB", "sampling_unit")]:
+            blanks = combined_valid[combined_valid["blank_type"] == blank]
+            present = set(zip(blanks[key], blanks["marker"]))
+            for (value, marker), group in samples_valid.groupby([key, "marker"]):
+                if (value, marker) not in present:
+                    names = sorted(set(group["sample_no_replicate"]))
+                    missing_blanks.append([blank, value, marker, len(names), ";".join(names)])
+        pd.DataFrame(missing_blanks, columns=["blank_type", "key", "marker", "n_samples", "samples"]).to_csv(
+            output.missing_blanks_table, sep="\t", index=False)
+
         duplicate_identity = (
             combined_valid
             .groupby(
@@ -341,12 +368,14 @@ rule validate_samples:
 rule validate_samples_gate:
     input:
         duplicate_identity_table="results/{project}/validation/{project}.duplicate_sample_identity.tsv",
-        sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv"
+        sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv",
+        missing_blanks_table="results/{project}/validation/{project}.missing_blanks.tsv"
     output:
         "results/{project}/validation/{project}.validation_passed.txt"
     run:
         duplicate_count = len(pd.read_csv(input.duplicate_identity_table, sep="\t"))
         name_error_count = len(pd.read_csv(input.sample_name_errors_table, sep="\t"))
+        missing = pd.read_csv(input.missing_blanks_table, sep="\t", dtype=str)
         with open(output[0], "w") as f:
             if duplicate_count > 0 or name_error_count > 0:
                 f.write(
@@ -358,13 +387,17 @@ rule validate_samples_gate:
                 )
             else:
                 f.write("PASS\tduplicate_sample_identities=0\tsample_name_errors=0\n")
+            # missing blanks do not stop the run (a blank type may be left out by design)
+            for _, row in missing.iterrows():
+                f.write(f"WARNING\tno_{row['blank_type']}_in_this_project_for={row['key']}\t"
+                        f"marker={row['marker']}\tn_samples={row['n_samples']}\n")
 
 # Split barcode files by length (dynamic)
 rule split_barcodes:
     input:
         barcodes=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["barcode_file"],
         validation="results/{project}/validation/{library}.barcode_validation.txt",
-        sample_validation="results/{project}/validation/{project}.all_replicates.tsv"
+        sample_validation="results/{project}/validation/{project}.validation_asserted.txt"
     output:
         "results/{project}/sequences/barcodes-{library}_{length}bp_only.txt"
     params:
@@ -401,7 +434,9 @@ rule split_barcodes:
 rule pair_reads:
     input:
         fvd=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["forward"],
-        rev=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["reverse"]
+        rev=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["reverse"],
+        # ancient: a changed barcode file must pass validation, but does not repeat this step
+        validation=ancient("results/{project}/validation/{project}.validation_asserted.txt")
     output:
         temp("results/{project}/sequences/{library}.paired.fastq.gz")
     params:
