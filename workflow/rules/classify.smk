@@ -21,13 +21,13 @@ rule merge_all_libraries:
 rule classify:
     input:
         fasta = "results/{project}/sequences/{project}-merged.fasta.gz",
-        taxonomy = "data/ncbitaxo.tgz"
+        taxonomy = "data/ncbitaxo.tgz",
+        # an input, so that a changed database repeats the classification
+        db = lambda wildcards: config["projects"][wildcards.project]["parameters"]["reference_dbs"][wildcards.db]
     output:
         temp("results/{project}/classified/{project}-{db}.classified.fasta")
     log:
         "logs/{project}/{project}-{db}.classified.log"
-    params:
-        db = lambda wildcards: config["projects"][wildcards.project]["parameters"]["reference_dbs"][wildcards.db]
     threads: lambda wildcards: config["projects"][wildcards.project]["parameters"].get("max-cpu", 1)
     resources:
         runtime = lambda wildcards: config["projects"][wildcards.project]["parameters"]["obitag"].get("time", 60),
@@ -36,7 +36,7 @@ rule classify:
         """
         obitag --max-cpu {threads} \
         -t {input.taxonomy} \
-        -R {params.db} \
+        -R {input.db} \
         {input.fasta} \
         > {output} 2> {log}
         """

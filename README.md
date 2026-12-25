@@ -547,9 +547,14 @@ snakemake results/project/tables/project-PhyloAlps-clustered_taxa_table.csv --co
 
 ### Reprocessing with Different Parameters
 
-Edit config file and rerun with force:
+Edit the config file and run the pipeline again. Snakemake repeats only the steps affected by changed parameters, barcode files, reference databases or R scripts:
 ```bash
-snakemake --forcerun process_motu --cores 4
+snakemake --cores 4
+```
+
+To repeat a step without any change:
+```bash
+snakemake --cores 4 --forcerun process_motu
 ```
 
 ### Adding New Samples

@@ -13,7 +13,9 @@ rule process_motu:
         classification_tables = lambda wildcards: expand(
             "results/{project}/classified/{project}-{db}.classification_table.csv",
             project=wildcards.project, db=PROJECT_DBS[wildcards.project]),
-        demultiplex_stats = "results/{project}/stats/{project}.demux_stats_combined.json"
+        demultiplex_stats = "results/{project}/stats/{project}.demux_stats_combined.json",
+        # an input, so that a changed script repeats this step
+        script = "workflow/scripts/process_motu.R"
     output:
         replicates     = "results/{project}/tables/{project}-replicates.tsv.gz",
         pcrs           = "results/{project}/tables/{project}-pcrs.tsv",
@@ -43,7 +45,7 @@ rule process_motu:
         mem_mb = config["parameters"]["max-cpu"] * config["parameters"]["mem-per-cpu"]
     shell:
         """
-        Rscript workflow/scripts/process_motu.R \
+        Rscript {input.script} \
             {input.motu_table} \
             {input.demultiplex_stats} \
             {params.reads_within} \
@@ -57,7 +59,8 @@ rule process_motu:
 rule cluster_taxa:
     # one table per database, per sediment sample (bio_sample = core_depth)
     input:
-        "results/{project}/tables/{project}-bio_sample_summary.tsv"
+        summary = "results/{project}/tables/{project}-bio_sample_summary.tsv",
+        script = "workflow/scripts/cluster_taxa.R"
     output:
         table = "results/{project}/tables/{project}-{db}-clustered_taxa_table.csv"
     log:
@@ -72,8 +75,8 @@ rule cluster_taxa:
         mem_mb = config["parameters"]["max-cpu"] * config["parameters"]["mem-per-cpu"]
     shell:
         """
-        Rscript workflow/scripts/cluster_taxa.R \
-            {input} \
+        Rscript {input.script} \
+            {input.summary} \
             {wildcards.db} \
             {params.min_identity} \
             {output.table} > {log.stdout} 2> {log.stderr}
