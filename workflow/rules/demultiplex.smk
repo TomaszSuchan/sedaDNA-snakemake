@@ -87,7 +87,8 @@ rule validate_samples:
         sb_sampling_table="results/{project}/validation/{project}.SB_replicates.tsv",
         ib_isolation_table="results/{project}/validation/{project}.IB_replicates.tsv",
         duplicate_identity_table="results/{project}/validation/{project}.duplicate_sample_identity.tsv",
-        sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv"
+        sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv",
+        missing_blanks_table="results/{project}/validation/{project}.missing_blanks.tsv"
     run:
         import re
 
@@ -159,6 +160,16 @@ rule validate_samples:
                         replicate = int(rep)
                     else:
                         errors.append("non_numeric_replicate")
+
+            # field formats: a wrong field order (e.g. isolation before Dn) has the right
+            # number of fields, but then no blank matches the sample
+            if not errors:
+                if blank_type in ("SAMPLE", "SB"):
+                    sampling = sampling_batch if blank_type == "SAMPLE" else depth
+                    if not re.fullmatch(r"[A-Z]+\d+", sampling):
+                        errors.append("sampling_not_like_D1")
+                if blank_type != "LB" and blank_type != "PB" and not re.fullmatch(r"\d{6}", isolation_batch):
+                    errors.append("isolation_not_YYMMDD")
 
             return pd.Series({
                 "blank_type": blank_type,
@@ -305,6 +316,19 @@ rule validate_samples:
         ib_per_isolation = ib_per_isolation[["isolation", "n_IB_replicates"]]
         ib_per_isolation.to_csv(output.ib_isolation_table, sep="\t", index=False)
 
+        # samples not covered by a blank of a given type (same keys as process_motu.R)
+        samples_valid = combined_valid[combined_valid["blank_type"] == "SAMPLE"]
+        missing_blanks = []
+        for blank, key in [("LB", "library_from_sample"), ("PB", "library_from_sample"),
+                           ("IB", "isolation_batch"), ("SB", "sampling_unit")]:
+            present = set(combined_valid.loc[combined_valid["blank_type"] == blank, key])
+            for value, group in samples_valid.groupby(key):
+                if value not in present:
+                    names = sorted(set(group["sample_no_replicate"]))
+                    missing_blanks.append([blank, value, len(names), ";".join(names)])
+        pd.DataFrame(missing_blanks, columns=["blank_type", "key", "n_samples", "samples"]).to_csv(
+            output.missing_blanks_table, sep="\t", index=False)
+
         duplicate_identity = (
             combined_valid
             .groupby(
@@ -341,12 +365,14 @@ rule validate_samples:
 rule validate_samples_gate:
     input:
         duplicate_identity_table="results/{project}/validation/{project}.duplicate_sample_identity.tsv",
-        sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv"
+        sample_name_errors_table="results/{project}/validation/{project}.sample_name_errors.tsv",
+        missing_blanks_table="results/{project}/validation/{project}.missing_blanks.tsv"
     output:
         "results/{project}/validation/{project}.validation_passed.txt"
     run:
         duplicate_count = len(pd.read_csv(input.duplicate_identity_table, sep="\t"))
         name_error_count = len(pd.read_csv(input.sample_name_errors_table, sep="\t"))
+        missing = pd.read_csv(input.missing_blanks_table, sep="\t", dtype=str)
         with open(output[0], "w") as f:
             if duplicate_count > 0 or name_error_count > 0:
                 f.write(
@@ -358,6 +384,9 @@ rule validate_samples_gate:
                 )
             else:
                 f.write("PASS\tduplicate_sample_identities=0\tsample_name_errors=0\n")
+            # missing blanks do not stop the run (a blank type may be left out by design)
+            for _, row in missing.iterrows():
+                f.write(f"WARNING\tno_{row['blank_type']}_blank_for={row['key']}\tn_samples={row['n_samples']}\n")
 
 # Split barcode files by length (dynamic)
 rule split_barcodes:

@@ -172,6 +172,31 @@ rm(motu); invisible(gc())
 cat("MOTU table:", n_distinct(obs$pcr_id), "PCRs,", length(seq_cols), "sequences,",
     nrow(obs), "observations.\n")
 
+# Libraries are dereplicated separately and only concatenated before
+# classification, so one sequence has a different id in every library. Give
+# identical sequences one id; otherwise IB / SB blanks cannot act on samples of
+# another library, and replicates of a depth are not summed over libraries.
+seq_ids <- read_csv(db_files[[1]], show_col_types = FALSE, progress = FALSE)
+if (!all(c("id", "sequence") %in% names(seq_ids))) {
+  stop("Columns 'id' and 'sequence' are needed in ", db_files[[1]])
+}
+seq_ids <- seq_ids %>%
+  transmute(sequence_id = id, sequence = str_to_lower(sequence)) %>%
+  group_by(sequence) %>% mutate(canonical_id = first(sequence_id)) %>% ungroup()
+no_seq <- setdiff(unique(obs$sequence_id), seq_ids$sequence_id)
+if (length(no_seq) > 0) {
+  stop(length(no_seq), " sequences of the MOTU table are not in ", db_files[[1]],
+       ", e.g. ", paste(head(no_seq, 5), collapse = ", "))
+}
+n_ids <- n_distinct(obs$sequence_id)
+obs <- obs %>%
+  left_join(seq_ids %>% select(sequence_id, canonical_id), by = "sequence_id") %>%
+  group_by(pcr_id, sequence_id = canonical_id) %>%
+  summarise(reads = sum(reads), .groups = "drop")
+cat("Identical sequences merged across libraries:", n_ids, "->",
+    n_distinct(obs$sequence_id), "sequences.\n")
+rm(seq_ids); invisible(gc())
+
 not_in_stats <- setdiff(unique(obs$pcr_id), raw_counts$pcr_id)
 if (length(not_in_stats) > 0) {
   cat("WARNING:", length(not_in_stats), "PCRs of the MOTU table are not in the demux stats",
@@ -296,6 +321,12 @@ for (bt in names(blank_keys)) {
     # cannot flag anything: almost always a naming problem
     cat("  WARNING:", bt, "blanks with no matching samples (", key, "):",
         paste(orphan, collapse = ", "), "\n")
+  }
+  uncovered <- setdiff(sample_keys[[key]], bl_keys)
+  if (length(uncovered) > 0) {
+    # samples whose key has no blank of this type are NOT checked for contamination
+    cat("  WARNING: samples without", bt, "blank (", key, "):",
+        paste(sort(uncovered), collapse = ", "), "\n")
   }
 }
 

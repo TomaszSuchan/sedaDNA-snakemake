@@ -39,19 +39,27 @@ rule demux_stats:
 
 rule demultiplex_stats:
     input:
-        expand("results/{{project}}/stats/{library}.demux_stats.json",
-               library=lambda wildcards: config["projects"][wildcards.project]["libraries"])
+        stats=expand("results/{{project}}/stats/{library}.demux_stats.json",
+               library=lambda wildcards: config["projects"][wildcards.project]["libraries"]),
+        barcode_files=lambda wildcards: [
+            config["projects"][wildcards.project]["libraries"][lib]["barcode_file"]
+            for lib in PROJECT_LIBRARIES[wildcards.project]]
     output:
         "results/{project}/stats/{project}.demux_stats_combined.json"
     run:
         import json
 
         combined = {}
-        for infile in input:
+        for lib, infile in zip(PROJECT_LIBRARIES[wildcards.project], input.stats):
             with open(infile) as f:
                 data = json.load(f)
-            library = infile.split("/")[-1].replace(".demux_stats.json", "")
-            combined[library] = data
+            # obisummary lists only PCRs with reads: add the others with 0 reads,
+            # so they still count as replicates and blanks do not disappear
+            barcode_file = config["projects"][wildcards.project]["libraries"][lib]["barcode_file"]
+            stats = data.setdefault("samples", {}).setdefault("sample_stats", {})
+            for pcr in pd.read_csv(barcode_file)["sample"]:
+                stats.setdefault(pcr, {"reads": 0, "variants": 0, "singletons": 0})
+            combined[lib] = data
 
         with open(output[0], "w") as out:
             json.dump(combined, out, indent=4)
