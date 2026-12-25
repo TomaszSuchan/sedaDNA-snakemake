@@ -180,7 +180,7 @@ snakemake --executor slurm \
 - `results/{project}/validation/{project}.sample_name_errors.tsv`
 - `results/{project}/validation/{project}.missing_blanks.tsv` (samples without LB, PB, IB or SB; IB and SB are checked per marker = primer pair, as in the lab database, but only in the libraries of this project)
 - `results/{project}/validation/{project}.validation_passed.txt` (missing blanks are listed as warnings and do not stop the run)
-- `results/{project}/validation/{project}.validation_asserted.txt` (created in full runs after all downstream rules finish)
+- `results/{project}/validation/{project}.validation_asserted.txt` (created only if validation passes; without it the run stops before read pairing)
 
 ### Stage 2: Read Pairing
 

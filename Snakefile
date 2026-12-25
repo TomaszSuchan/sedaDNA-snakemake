@@ -22,25 +22,22 @@ include: "workflow/rules/stats.smk"
 include: "workflow/rules/classify.smk"
 include: "workflow/rules/analyze.smk"
 
+# Stops the run before any processing if validation failed: pair_reads, raw_stats and
+# split_barcodes need its output
 rule assert_validation:
     input:
         status="results/{project}/validation/{project}.validation_passed.txt",
-        clustered=lambda wildcards: expand(
-            "results/{project}/tables/{project}-{db}-clustered_taxa_table.csv",
-            project=wildcards.project,
-            db=PROJECT_DBS[wildcards.project]
-        )
+        errors="results/{project}/validation/{project}.sample_name_errors.tsv"
     output:
         "results/{project}/validation/{project}.validation_asserted.txt"
     run:
-        status_line = open(input.status).read().strip()
+        status_line = open(input.status).readline().strip()
         if status_line.startswith("FAIL"):
-            raise ValueError(
-                "Validation failed at end of workflow. "
-                f"Details: {status_line}"
-            )
+            errors = pd.read_csv(input.errors, sep="\t", dtype=str)
+            shown = "\n".join(f"  {r['sample']}: {r['sample_name_error']}" for _, r in errors.head(10).iterrows())
+            raise ValueError(f"Sample validation failed. {status_line}\n{shown}")
         with open(output[0], "w") as out:
-            out.write("Validation asserted at end of workflow.\n")
+            out.write("Validation asserted.\n")
 
 # Validation-only target
 rule validate:
@@ -59,7 +56,8 @@ rule validate:
                 "results/{project}/validation/{project}.IB_replicates.tsv",
                 "results/{project}/validation/{project}.duplicate_sample_identity.tsv",
                 "results/{project}/validation/{project}.sample_name_errors.tsv",
-                "results/{project}/validation/{project}.validation_passed.txt"
+                "results/{project}/validation/{project}.validation_passed.txt",
+                "results/{project}/validation/{project}.validation_asserted.txt"
             ],
             project=project)
          for project in PROJECTS]

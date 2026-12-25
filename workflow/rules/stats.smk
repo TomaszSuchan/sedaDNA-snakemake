@@ -1,6 +1,8 @@
 rule raw_stats:
     input:
-        lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["forward"]
+        reads=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["forward"],
+        # ancient: a changed barcode file must pass validation, but does not repeat this step
+        validation=ancient("results/{project}/validation/{project}.validation_asserted.txt")
     output:
         "results/{project}/stats/{library}.raw_stats.json"
     threads: lambda wildcards: config["projects"][wildcards.project]["parameters"].get("max-cpu", 1)
@@ -8,7 +10,7 @@ rule raw_stats:
         mem_mb = config["parameters"]["max-cpu"] * config["parameters"]["mem-per-cpu"]
     shell:
         """
-        obisummary --max-cpu {threads} {input} > {output}
+        obisummary --max-cpu {threads} {input.reads} > {output}
         """
 
 rule pair_stats:

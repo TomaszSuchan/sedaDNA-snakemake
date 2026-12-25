@@ -397,7 +397,7 @@ rule split_barcodes:
     input:
         barcodes=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["barcode_file"],
         validation="results/{project}/validation/{library}.barcode_validation.txt",
-        sample_validation="results/{project}/validation/{project}.all_replicates.tsv"
+        sample_validation="results/{project}/validation/{project}.validation_asserted.txt"
     output:
         "results/{project}/sequences/barcodes-{library}_{length}bp_only.txt"
     params:
@@ -434,7 +434,9 @@ rule split_barcodes:
 rule pair_reads:
     input:
         fvd=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["forward"],
-        rev=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["reverse"]
+        rev=lambda wildcards: config["projects"][wildcards.project]["libraries"][wildcards.library]["reverse"],
+        # ancient: a changed barcode file must pass validation, but does not repeat this step
+        validation=ancient("results/{project}/validation/{project}.validation_asserted.txt")
     output:
         temp("results/{project}/sequences/{library}.paired.fastq.gz")
     params:
