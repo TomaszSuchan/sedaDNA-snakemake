@@ -72,13 +72,7 @@ parameters: &global_params
   
   # Final filters for taxonomic assignments to remove low confidence assignments:
   tax_filters:
-    min_identity: 0.97     # <FLOAT64> minimum identity, reached in at least one database to keep a sequence; each database's taxon table uses only its own assignments that reach it (0-1)
-  
-  # Plotting parameters:
-  plotting:
-    top_n_taxa: 200        # <INTEGER> number of top taxa to show in heatmap (default 200)
-    width: 10              # <INTEGER> width of heatmap plot in inches (default 10)
-    height: 15             # <INTEGER> height of heatmap plot in inches (default 15)
+    min_identity: 1        # <FLOAT64> minimum identity, reached in at least one database to keep a sequence; each database's taxon table uses only its own assignments that reach it (0-1)
 
 ## Projects configuration
 # Each project can have multiple reference databases and multiple libraries.
@@ -166,7 +160,8 @@ snakemake --executor slurm \
 2. Analyzes barcode length distribution
 3. Splits barcode files by length (e.g., 8bp, 9bp)
 4. Creates OBITools-compatible barcode files for each length
-5. Writes validation reports and stores PASS/FAIL status for sample naming and duplicate identity checks
+5. Checks that the tags of one library and primer pair can be told apart: validation fails if a tag is used twice, or if a longer tag ends with a shorter one (e.g. `ACGAGTCGG` and `CGAGTCGG`), because its reads would be assigned to both samples
+6. Writes validation reports and stores PASS/FAIL status for the sample naming, duplicate identity and tag checks
 
 **Output:**
 - `results/{project}/sequences/barcodes-{library}_{length}bp_only.txt`
@@ -178,6 +173,7 @@ snakemake --executor slurm \
 - `results/{project}/validation/{project}.IB_replicates.tsv`
 - `results/{project}/validation/{project}.duplicate_sample_identity.tsv`
 - `results/{project}/validation/{project}.sample_name_errors.tsv`
+- `results/{project}/validation/{project}.tag_conflicts.tsv` (duplicate or overlapping tags; any row stops the run)
 - `results/{project}/validation/{project}.missing_blanks.tsv` (samples without LB, PB, IB or SB; IB and SB are checked per marker = primer pair, as in the lab database, but only in the libraries of this project)
 - `results/{project}/validation/{project}.validation_passed.txt` (missing blanks are listed as warnings and do not stop the run)
 - `results/{project}/validation/{project}.validation_asserted.txt` (created only if validation passes; without it the run stops before read pairing)
@@ -264,7 +260,7 @@ snakemake --executor slurm \
 **Rules:** `merge_all_libraries`, `classify`
 
 **Process:**
-1. Merges all libraries within a project using `obiuniq`
+1. Concatenates the denoised sequences of all libraries within a project (identical sequences from different libraries are merged later, in `process_motu.R`)
 2. Performs taxonomic classification against each reference database using `obitag`
 3. Creates MOTU tables (read count matrices) and classification tables
 
@@ -371,7 +367,7 @@ For each sample and retained sequence, the replicate reads are stored in a fixed
 
 Re-isolations and re-amplifications of one depth end up as one sample. All PCR replicates of all isolation × library units of a `bio_sample` become its replicates (labelled `<session>_<isolation>_<library>_<rep>`), and the statistics above are recomputed over them.
 
-Blank removal is done **before** pooling, at the level of each blank: a sequence found in the PCR blank of library A is set to 0 in the replicates of library A only, and keeps its reads from library B. In the same way SB acts only on the samples of its sampling session (`<core>_<session>`), IB only on its isolation batch, LB only on its library. `units_removed_by_blank` and `removed_by` show how many units lost the sequence and to which blank types.
+Blank removal is done **before** pooling, at the level of each blank: a sequence found in the PCR blank of library A is set to 0 in the replicates of library A only, and keeps its reads from library B. In the same way SB acts only on the samples of its sampling session (`<session>`), IB only on its isolation batch, LB only on its library. `units_removed_by_blank` and `removed_by` show how many units lost the sequence and to which blank types.
 
 ### Output Files
 
@@ -470,6 +466,7 @@ results/
     │   ├── {project}.IB_replicates.tsv
     │   ├── {project}.duplicate_sample_identity.tsv
     │   ├── {project}.sample_name_errors.tsv
+    │   ├── {project}.tag_conflicts.tsv
     │   ├── {project}.missing_blanks.tsv
     │   ├── {project}.validation_passed.txt
     │   └── {project}.validation_asserted.txt
@@ -550,9 +547,14 @@ snakemake results/project/tables/project-PhyloAlps-clustered_taxa_table.csv --co
 
 ### Reprocessing with Different Parameters
 
-Edit config file and rerun with force:
+Edit the config file and run the pipeline again. Snakemake repeats only the steps affected by changed parameters, barcode files, reference databases or R scripts:
 ```bash
-snakemake --forcerun process_motu --cores 4
+snakemake --cores 4
+```
+
+To repeat a step without any change:
+```bash
+snakemake --cores 4 --forcerun process_motu
 ```
 
 ### Adding New Samples

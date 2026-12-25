@@ -1,7 +1,8 @@
 # Snakemake workflow for OBI-tools metabarcoding pipeline
 
-# Load configuration
-if not config:
+# Load the default configuration, unless --configfile already gave one with projects
+# (it is then used alone, not merged with the default)
+if "projects" not in config:
     configfile: "config/config.yaml"
 
 # Extract configuration variables
@@ -15,54 +16,7 @@ PROJECT_DBS = {
     for project in PROJECTS
 }
 
-# Include rules
-include: "workflow/rules/demultiplex.smk"
-include: "workflow/rules/filter.smk"
-include: "workflow/rules/stats.smk"
-include: "workflow/rules/classify.smk"
-include: "workflow/rules/analyze.smk"
-
-# Stops the run before any processing if validation failed: pair_reads, raw_stats and
-# split_barcodes need its output
-rule assert_validation:
-    input:
-        status="results/{project}/validation/{project}.validation_passed.txt",
-        errors="results/{project}/validation/{project}.sample_name_errors.tsv"
-    output:
-        "results/{project}/validation/{project}.validation_asserted.txt"
-    run:
-        status_line = open(input.status).readline().strip()
-        if status_line.startswith("FAIL"):
-            errors = pd.read_csv(input.errors, sep="\t", dtype=str)
-            shown = "\n".join(f"  {r['sample']}: {r['sample_name_error']}" for _, r in errors.head(10).iterrows())
-            raise ValueError(f"Sample validation failed. {status_line}\n{shown}")
-        with open(output[0], "w") as out:
-            out.write("Validation asserted.\n")
-
-# Validation-only target
-rule validate:
-    input:
-        # Validation reports - all projects
-        [expand("results/{project}/validation/{library}.barcode_validation.txt",
-                project=project,
-                library=PROJECT_LIBRARIES[project])
-         for project in PROJECTS],
-        # Sample validation reports - all projects
-        [expand([
-                "results/{project}/validation/{project}.all_replicates.tsv",
-                "results/{project}/validation/{project}.sample_replicates.tsv",
-                "results/{project}/validation/{project}.LB_PB_replicates.tsv",
-                "results/{project}/validation/{project}.SB_replicates.tsv",
-                "results/{project}/validation/{project}.IB_replicates.tsv",
-                "results/{project}/validation/{project}.duplicate_sample_identity.tsv",
-                "results/{project}/validation/{project}.sample_name_errors.tsv",
-                "results/{project}/validation/{project}.validation_passed.txt",
-                "results/{project}/validation/{project}.validation_asserted.txt"
-            ],
-            project=project)
-         for project in PROJECTS]
-
-# Final outputs
+# Final outputs. Keep this the first rule: Snakemake runs the first rule by default
 rule all:
     input:
         # Validation reports - all projects
@@ -79,6 +33,7 @@ rule all:
                 "results/{project}/validation/{project}.IB_replicates.tsv",
                 "results/{project}/validation/{project}.duplicate_sample_identity.tsv",
                 "results/{project}/validation/{project}.sample_name_errors.tsv",
+                "results/{project}/validation/{project}.tag_conflicts.tsv",
                 "results/{project}/validation/{project}.validation_passed.txt",
                 "results/{project}/validation/{project}.validation_asserted.txt"
             ],
@@ -126,4 +81,58 @@ rule all:
         [expand("results/{project}/tables/{project}-{db}-clustered_taxa_table.csv",
                 project=project,
                 db=PROJECT_DBS[project])
+         for project in PROJECTS]
+
+# Include rules
+include: "workflow/rules/demultiplex.smk"
+include: "workflow/rules/filter.smk"
+include: "workflow/rules/stats.smk"
+include: "workflow/rules/classify.smk"
+include: "workflow/rules/analyze.smk"
+
+# Stops the run before any processing if validation failed: pair_reads, raw_stats and
+# split_barcodes need its output
+rule assert_validation:
+    input:
+        status="results/{project}/validation/{project}.validation_passed.txt",
+        errors="results/{project}/validation/{project}.sample_name_errors.tsv",
+        tag_conflicts="results/{project}/validation/{project}.tag_conflicts.tsv"
+    output:
+        "results/{project}/validation/{project}.validation_asserted.txt"
+    run:
+        status_line = open(input.status).readline().strip()
+        if status_line.startswith("FAIL"):
+            errors = pd.read_csv(input.errors, sep="\t", dtype=str)
+            conflicts = pd.read_csv(input.tag_conflicts, sep="\t", dtype=str)
+            shown = "\n".join(
+                [f"  {r['sample']}: {r['sample_name_error']}" for _, r in errors.head(10).iterrows()]
+                + [f"  {r['library_config']}: {r['conflict']}: {r['sample']} ({r['sample_tag']}), "
+                   f"{r['other_sample']} ({r['other_tag']})" for _, r in conflicts.head(10).iterrows()]
+            )
+            raise ValueError(f"Sample validation failed. {status_line}\n{shown}")
+        with open(output[0], "w") as out:
+            out.write("Validation asserted.\n")
+
+# Validation-only target
+rule validate:
+    input:
+        # Validation reports - all projects
+        [expand("results/{project}/validation/{library}.barcode_validation.txt",
+                project=project,
+                library=PROJECT_LIBRARIES[project])
+         for project in PROJECTS],
+        # Sample validation reports - all projects
+        [expand([
+                "results/{project}/validation/{project}.all_replicates.tsv",
+                "results/{project}/validation/{project}.sample_replicates.tsv",
+                "results/{project}/validation/{project}.LB_PB_replicates.tsv",
+                "results/{project}/validation/{project}.SB_replicates.tsv",
+                "results/{project}/validation/{project}.IB_replicates.tsv",
+                "results/{project}/validation/{project}.duplicate_sample_identity.tsv",
+                "results/{project}/validation/{project}.sample_name_errors.tsv",
+                "results/{project}/validation/{project}.tag_conflicts.tsv",
+                "results/{project}/validation/{project}.validation_passed.txt",
+                "results/{project}/validation/{project}.validation_asserted.txt"
+            ],
+            project=project)
          for project in PROJECTS]
