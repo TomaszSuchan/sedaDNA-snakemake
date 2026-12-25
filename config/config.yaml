@@ -87,6 +87,6 @@ projects:
 #    parameters:
 #        <<: *global_params # inherit global parameters
 #        reference_dbs:
-#          Mammal16s: "data/mammal16s-combined_uniq_id_familyfixed_len_FINAL.fasta"
+#          Mammal16s: "data/ref_db/mammal16s-combined_uniq_id_familyfixed_len_FINAL.fasta"
 
 

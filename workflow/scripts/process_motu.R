@@ -248,7 +248,8 @@ read_classification <- function(db, path) {
     bestid = as.numeric(cl$obitag_bestid),
     taxid  = as.integer(str_extract(cl$taxid, "\\d+")),
     rank   = cl$obitag_rank,
-    taxon  = str_extract(cl$taxid, "(?<=\\[)[^\\]]+(?=\\])")
+    # "taxon:45372 [Abies alba]@species"; the name can hold brackets: [[Candida] auris]
+    taxon  = str_match(cl$taxid, "^[^\\[]*\\[(.*)\\]")[, 2]
   ) %>% rename_with(~ paste0(.x, "_", db), -sequence_id)
 }
 for (db in names(db_files)) {

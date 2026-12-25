@@ -1,7 +1,8 @@
 # Snakemake workflow for OBI-tools metabarcoding pipeline
 
-# Load configuration
-if not config:
+# Load the default configuration, unless --configfile already gave one with projects
+# (it is then used alone, not merged with the default)
+if "projects" not in config:
     configfile: "config/config.yaml"
 
 # Extract configuration variables
